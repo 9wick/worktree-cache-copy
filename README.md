@@ -4,33 +4,20 @@
 
 ## インストール
 
-Node.js 22.14 以上と Git が必要です。実行時の npm 依存はありません。
+Node.js 22.14 以上と Git が必要です。プロジェクトのルートで、利用中のパッケージマネージャーに合わせて開発依存に追加します。
 
-このリポジトリのルートで配布用パッケージを作成します。
+| パッケージマネージャー | コマンド |
+| --- | --- |
+| npm | `npm install -D worktree-cache-copy` |
+| pnpm | `pnpm add -D worktree-cache-copy` |
+| Yarn | `yarn add -D worktree-cache-copy` |
+| Bun | `bun add -d worktree-cache-copy` |
 
-```sh
-npm pack
-```
+pnpm ワークスペースのルートに追加する場合は `pnpm add -Dw worktree-cache-copy` を使います。
 
-生成された `worktree-cache-copy-0.1.0.tgz` を利用先リポジトリの `vendor/` に置き、開発依存に追加します。
+## 新しい worktree で自動復元する
 
-```sh
-pnpm add -D ./vendor/worktree-cache-copy-0.1.0.tgz
-```
-
-新しい worktree にもパッケージが届くよう、tarball と依存定義、lockfile を一緒にコミットしてください。
-
-## 使い方
-
-```sh
-pnpm exec worktree-cache-copy <ディレクトリ> [ディレクトリ...]
-```
-
-パスは Git worktree のルートを基準に、区切り文字に `/` を使って指定します。絶対パス、`.`、`..`、`.git`、親子関係にあるパスの同時指定は受け付けません。
-
-### Vite+ と Vitest
-
-利用先のルートの `package.json` に次のスクリプトを追加すると、通常の `pnpm install` でキャッシュを復元できます。
+ルートの `package.json` に `postinstall` を追加します。コピーしたいディレクトリをスペースで区切って指定します。次は Vite+ と Vitest の例です。
 
 ```json
 {
@@ -40,7 +27,22 @@ pnpm exec worktree-cache-copy <ディレクトリ> [ディレクトリ...]
 }
 ```
 
-既存の `postinstall` がある場合は、キャッシュを使う処理の前にこのコマンドを追加します。開発依存を省く環境でも `postinstall` を実行する場合は、開発用の worktree セットアップ手順から CLI を呼んでください。
+`package.json` とロックファイルをコミットしておくと、新しい worktree で `npm install`、`pnpm install`、`yarn install`、`bun install` のいずれかを実行したときにキャッシュを復元できます。
+
+既存の `postinstall` がある場合は、キャッシュを使う処理の前にこのコマンドを追加します。開発依存を省く環境でも `postinstall` が実行される場合は、以下のコマンドを開発用のセットアップ手順に組み込んでください。
+
+## 手動で復元する
+
+インストール時のスクリプトを無効にしている場合や、必要なときだけコピーしたい場合は、開発依存のインストール後に直接実行できます。
+
+| パッケージマネージャー | Vitest のキャッシュを復元する例 |
+| --- | --- |
+| npm | `npx worktree-cache-copy node_modules/.vitest-cache` |
+| pnpm | `pnpm exec worktree-cache-copy node_modules/.vitest-cache` |
+| Yarn | `yarn run worktree-cache-copy node_modules/.vitest-cache` |
+| Bun | `bunx worktree-cache-copy node_modules/.vitest-cache` |
+
+パスは Git worktree のルートを基準に、区切り文字に `/` を使って指定します。絶対パス、`.`、`..`、`.git`、親子関係にあるパスの同時指定は受け付けません。
 
 ## コピー元の選び方
 
