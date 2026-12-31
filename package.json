@@ -1,0 +1,15 @@
+{
+  "name": "worktree-cache-copy",
+  "version": "0.1.0",
+  "description": "Restore local cache directories from nearby Git worktrees.",
+  "type": "module",
+  "bin": {
+    "worktree-cache-copy": "src/cli.js"
+  },
+  "files": ["src"],
+  "engines": { "node": ">=22.14.0" },
+  "scripts": {
+    "test": "node --test",
+    "test:vite": "bash test/vite.sh"
+  }
+}
