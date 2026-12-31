@@ -38,7 +38,7 @@ function run(cwd: string, ...args: string[]) {
   return result
 }
 
-test('selects a nearby source for each missing path and keeps copies independent', t => {
+test('uses one nearby worktree for all paths and keeps copies independent', t => {
   const { main, base, target, add, commit } = fixture(t)
   const near = join(base, 'other tree')
   add(near)
@@ -46,14 +46,28 @@ test('selects a nearby source for each missing path and keeps copies independent
   put(join(near, 'a/file'), 'near')
   put(join(main, 'a/file'), 'far')
   put(join(main, 'b/nested/file'), 'other')
-  run(target, 'a', 'b', 'missing')
+  run(target, 'b', 'a', 'missing')
   assert.equal(readFileSync(join(target, 'a/file'), 'utf8'), 'near')
-  assert.equal(readFileSync(join(target, 'b/nested/file'), 'utf8'), 'other')
+  assert.ok(!existsSync(join(target, 'b')))
   assert.ok(!existsSync(join(target, 'missing')))
   put(join(target, 'a/file'), 'local')
   run(target, 'a')
   assert.equal(readFileSync(join(target, 'a/file'), 'utf8'), 'local')
   assert.equal(readFileSync(join(near, 'a/file'), 'utf8'), 'near')
+})
+
+test('does not switch worktrees after restoring a cache even if another cache is unsafe', t => {
+  const { main, base, target, add, commit } = fixture(t)
+  const near = join(base, 'near')
+  add(near)
+  commit()
+  put(join(near, 'tasks/key'), 'near')
+  symlinkSync(main, join(near, 'tasks/link'))
+  put(join(near, 'results'), 'near')
+  put(join(main, 'tasks/key'), 'far')
+  run(target, 'results', 'tasks')
+  assert.equal(readFileSync(join(target, 'results'), 'utf8'), 'near')
+  assert.ok(!existsSync(join(target, 'tasks')))
 })
 
 test('breaks equal distance ties by directory modification time', t => {
@@ -113,31 +127,32 @@ test('falls back to a complete cache when the nearest one contains a link', t =>
 })
 
 test('expands config in other worktrees and restores files and package caches from a subdirectory', t => {
-  const { main, target, base, add } = fixture(t)
+  const { main, target, base, add, commit } = fixture(t)
   const other = join(base, 'other')
   add(other)
+  commit()
   const pkg = 'packages/a/node_modules/.vite'
-  put(join(main, pkg, 'deps/key'), 'a')
-  put(join(other, 'packages/b/node_modules/.vite/deps/key'), 'b')
-  put(join(main, 'packages/a/build.tsbuildinfo'), 'original')
-  put(join(main, 'packages/a/other.tsbuildinfo'), 'other')
-  put(join(main, 'packages/group/c/one.tsbuildinfo'), 'nested')
-  put(join(main, 'packages/a/source.ts'), 'skip')
-  put(join(main, 'packages/a/node_modules/lib/skip.tsbuildinfo'), 'skip')
+  put(join(other, pkg, 'deps/key'), 'a')
+  put(join(main, 'packages/b/node_modules/.vite/deps/key'), 'b')
+  put(join(other, 'packages/a/build.tsbuildinfo'), 'original')
+  put(join(other, 'packages/a/other.tsbuildinfo'), 'other')
+  put(join(other, 'packages/group/c/one.tsbuildinfo'), 'nested')
+  put(join(other, 'packages/a/source.ts'), 'skip')
+  put(join(other, 'packages/a/node_modules/lib/skip.tsbuildinfo'), 'skip')
   put(join(target, 'packages/a/build.tsbuildinfo'), 'local')
   put(join(target, 'worktree-cache-copy.config.json'), JSON.stringify({
     caches: ['packages/*/node_modules/.vite', 'packages/**/*.tsbuildinfo', 'missing/*'],
   }))
   run(join(target, 'packages/a'))
   assert.equal(readFileSync(join(target, pkg, 'deps/key'), 'utf8'), 'a')
-  assert.equal(readFileSync(join(target, 'packages/b/node_modules/.vite/deps/key'), 'utf8'), 'b')
+  assert.ok(!existsSync(join(target, 'packages/b')))
   assert.equal(readFileSync(join(target, 'packages/a/build.tsbuildinfo'), 'utf8'), 'local')
   assert.equal(readFileSync(join(target, 'packages/a/other.tsbuildinfo'), 'utf8'), 'other')
   assert.equal(readFileSync(join(target, 'packages/group/c/one.tsbuildinfo'), 'utf8'), 'nested')
   assert.ok(!existsSync(join(target, 'packages/a/source.ts')))
   assert.ok(!existsSync(join(target, 'packages/a/node_modules/lib')))
   put(join(target, 'packages/a/other.tsbuildinfo'), 'edited')
-  assert.equal(readFileSync(join(main, 'packages/a/other.tsbuildinfo'), 'utf8'), 'other')
+  assert.equal(readFileSync(join(other, 'packages/a/other.tsbuildinfo'), 'utf8'), 'other')
 })
 
 test('rejects malformed config before copying and allows explicit glob overrides', t => {
