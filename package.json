@@ -22,5 +22,10 @@
     "@types/node": "22.20.8",
     "tsdown": "0.23.13",
     "typescript": "7.1.2"
-  }
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/9wick/worktree-cache-copy.git"
+  },
+  "packageManager": "pnpm@10.26.0"
 }
