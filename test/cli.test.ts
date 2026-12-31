@@ -5,34 +5,34 @@ import {
   symlinkSync, utimesSync, writeFileSync,
 } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
-import { test } from 'node:test'
+import { test, type TestContext } from 'node:test'
 import { fileURLToPath } from 'node:url'
 
 const cli = fileURLToPath(new URL('../src/cli.js', import.meta.url))
 
-function fixture(t) {
+function fixture(t: TestContext) {
   mkdirSync('.tmp', { recursive: true })
   const base = mkdtempSync(resolve('.tmp', 'cli-'))
   t.after(() => rmSync(base, { recursive: true, force: true }))
   const main = join(base, 'main')
   const target = join(base, 'linked tree')
-  const git = (...args) => execFileSync('git', ['-C', main, ...args])
+  const git = (...args: string[]) => execFileSync('git', ['-C', main, ...args])
   mkdirSync(main)
   git('init', '-q')
   const commit = () => git('-c', 'user.name=test', '-c', 'user.email=test@example.org',
     'commit', '--allow-empty', '-qm', 'fixture')
-  const add = path => git('worktree', 'add', '-qd', path)
+  const add = (path: string) => git('worktree', 'add', '-qd', path)
   commit()
   add(target)
   return { base, main, target, add, commit }
 }
 
-function put(path, value) {
+function put(path: string, value: string) {
   mkdirSync(dirname(path), { recursive: true })
   writeFileSync(path, value)
 }
 
-function run(cwd, ...args) {
+function run(cwd: string, ...args: string[]) {
   const result = spawnSync(process.execPath, [cli, ...args], { cwd, encoding: 'utf8' })
   assert.equal(result.status, 0, result.stderr)
   return result

@@ -4,12 +4,22 @@
   "description": "Restore local cache directories from nearby Git worktrees.",
   "type": "module",
   "bin": {
-    "worktree-cache-copy": "src/cli.js"
+    "worktree-cache-copy": "dist/src/cli.js"
   },
-  "files": ["src"],
-  "engines": { "node": ">=22.14.0" },
+  "files": [
+    "dist/src"
+  ],
+  "engines": {
+    "node": ">=22.14.0"
+  },
   "scripts": {
-    "test": "node --test",
+    "build": "tsc",
+    "prepack": "tsc",
+    "test": "tsc && node --test dist/test/cli.test.js",
     "test:vite": "bash test/vite.sh"
+  },
+  "devDependencies": {
+    "@types/node": "22.20.8",
+    "typescript": "7.1.2"
   }
 }

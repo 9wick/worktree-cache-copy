@@ -5,7 +5,12 @@ import {
 import { dirname, isAbsolute, join } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 
-export function validPaths(paths) {
+import { attempt } from './result.js'
+import type { Worktrees } from './worktrees.js'
+
+type Warn = (message: string) => void
+
+export function validPaths(paths: readonly string[]) {
   return paths.length > 0 && paths.every(path =>
     !isAbsolute(path) && !path.startsWith('-') &&
     !path.includes('\\') &&
@@ -14,12 +19,12 @@ export function validPaths(paths) {
   )
 }
 
-function stat(path) {
+function stat(path: string) {
   return lstatSync(path, { throwIfNoEntry: false, bigint: true })
 }
 
 // An ancestor symlink could redirect a relative cache path outside its worktree.
-function location(root, path) {
+function location(root: string, path: string) {
   let current = root
   for (const part of path.split('/')) {
     current = join(current, part)
@@ -29,27 +34,27 @@ function location(root, path) {
   return current
 }
 
-function sources(candidates, path, warn) {
+function sources(candidates: Worktrees['candidates'], path: string, warn: Warn) {
   const available = []
   for (const { directory, distance } of candidates) {
-    try {
+    const candidate = attempt(() => {
       const source = location(directory, path)
       const info = source && stat(source)
       if (info && readdirSync(source).length > 0) {
-        available.push({ source, distance: distance(), modified: Number(info.mtimeMs) })
+        return { source, distance: distance(), modified: Number(info.mtimeMs) }
       }
-    } catch (error) {
-      warn(error.message)
-    }
+    })
+    if (!candidate.ok) warn(candidate.error)
+    else if (candidate.value) available.push(candidate.value)
   }
   return available.sort((a, b) => a.distance - b.distance || b.modified - a.modified)
 }
 
 // Check the entire tree again before publishing, including directories where
 // files may have appeared or disappeared while another file was being copied.
-function snapshot(source, target) {
-  const entries = new Map()
-  function visit(path, destination) {
+function snapshot(source: string, target?: string) {
+  const entries = new Map<string, readonly bigint[]>()
+  function visit(path: string, destination?: string): boolean {
     const info = stat(path)
     if (!info || (!info.isDirectory() && !info.isFile())) return false
     entries.set(path, [info.ino, info.size, info.ctimeNs])
@@ -67,7 +72,7 @@ function snapshot(source, target) {
   return visit(source, target) ? entries : undefined
 }
 
-function restore(source, target) {
+function restore(source: string, target: string) {
   mkdirSync(dirname(target), { recursive: true })
   const stage = mkdtempSync(join(dirname(target), '.worktree-cache-copy-'))
   try {
@@ -82,25 +87,26 @@ function restore(source, target) {
   }
 }
 
-export function copyCaches({ root, candidates }, paths, warn) {
+export function copyCaches({ root, candidates }: Worktrees, paths: readonly string[], warn: Warn) {
   for (const path of paths) {
-    try {
+    const destination = attempt(() => {
       const target = location(root, path)
-      if (!target || stat(target)) continue
-      for (const { source } of sources(candidates, path, warn)) {
-        if (stat(target)) break
-        try {
-          if (restore(source, target)) {
-            console.log(`worktree-cache-copy: ${path} <- ${source}`)
-            break
-          }
-          warn(`Skipped unsafe or changing cache: ${source}`)
-        } catch (error) {
-          warn(error.message)
-        }
+      return target && !stat(target) ? target : undefined
+    })
+    if (!destination.ok) {
+      warn(destination.error)
+      continue
+    }
+    const target = destination.value
+    if (!target) continue
+    for (const { source } of sources(candidates, path, warn)) {
+      const result = attempt(() => restore(source, target))
+      if (!result.ok) warn(result.error)
+      else if (!result.value) warn(`Skipped unsafe or changing cache: ${source}`)
+      else {
+        console.log(`worktree-cache-copy: ${path} <- ${source}`)
+        break
       }
-    } catch (error) {
-      warn(error.message)
     }
   }
 }
