@@ -1,7 +1,6 @@
 import { lstatSync, readdirSync } from 'node:fs'
 import { join, matchesGlob } from 'node:path'
 import { attempt } from './result.js'
-import type { Worktrees } from './worktrees.js'
 
 function dynamic(part: string) {
   return /[*?[{(]/.test(part)
@@ -33,17 +32,15 @@ function expand(root: string, pattern: string, paths: Set<string>) {
   walk('', 0)
 }
 
-export function cachePaths(candidates: Worktrees['candidates'], patterns: readonly string[], warn: (message: string) => void) {
+export function cachePaths(directory: string, patterns: readonly string[], warn: (message: string) => void) {
   const paths = new Set<string>()
   for (const pattern of patterns) {
     if (!dynamic(pattern)) {
       paths.add(pattern)
       continue
     }
-    for (const { directory } of candidates) {
-      const result = attempt(() => expand(directory, pattern, paths))
-      if (!result.ok) warn(result.error)
-    }
+    const result = attempt(() => expand(directory, pattern, paths))
+    if (!result.ok) warn(result.error)
   }
   return paths
 }

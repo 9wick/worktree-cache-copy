@@ -27,18 +27,31 @@ function location(root: string, path: string) {
   return current
 }
 
-function sources(candidates: Worktrees['candidates'], path: string, warn: Warn) {
+function sources({ root, candidates }: Worktrees, patterns: readonly string[], warn: Warn) {
   const available = []
   for (const { directory, distance } of candidates) {
-    const candidate = attempt(() => {
-      const source = location(directory, path)
-      const info = source && stat(source)
-      if (info && (info.isFile() || readdirSync(source).length > 0)) {
-        return { source, distance: distance(), modified: Number(info.mtimeMs) }
+    const caches = []
+    let modified = -Infinity
+    for (const path of cachePaths(directory, patterns, warn)) {
+      const cache = attempt(() => {
+        const target = location(root, path)
+        if (!target || stat(target)) return
+        const source = location(directory, path)
+        const info = source && stat(source)
+        if (info && (info.isFile() || readdirSync(source).length > 0)) {
+          return { path, source, target, modified: Number(info.mtimeMs) }
+        }
+      })
+      if (!cache.ok) warn(cache.error)
+      else if (cache.value) {
+        caches.push(cache.value)
+        modified = Math.max(modified, cache.value.modified)
       }
-    })
-    if (!candidate.ok) warn(candidate.error)
-    else if (candidate.value) available.push(candidate.value)
+    }
+    if (!caches.length) continue
+    const rank = attempt(distance)
+    if (!rank.ok) warn(rank.error)
+    else available.push({ caches, distance: rank.value, modified })
   }
   return available.sort((a, b) => a.distance - b.distance || b.modified - a.modified)
 }
@@ -65,7 +78,7 @@ function snapshot(source: string, target?: string) {
   return visit(source, target) ? entries : undefined
 }
 
-function restore(source: string, target: string) {
+function restore(source: string, target: string, warn: Warn) {
   mkdirSync(dirname(target), { recursive: true })
   const stage = mkdtempSync(join(dirname(target), '.worktree-cache-copy-'))
   try {
@@ -77,30 +90,23 @@ function restore(source: string, target: string) {
     else renameSync(pending, target)
     return true
   } finally {
-    rmSync(stage, { recursive: true, force: true })
+    const cleanup = attempt(() => rmSync(stage, { recursive: true, force: true }))
+    if (!cleanup.ok) warn(cleanup.error)
   }
 }
 
-export function copyCaches({ root, candidates }: Worktrees, patterns: readonly string[], warn: Warn) {
-  for (const path of cachePaths(candidates, patterns, warn)) {
-    const destination = attempt(() => {
-      const target = location(root, path)
-      return target && !stat(target) ? target : undefined
-    })
-    if (!destination.ok) {
-      warn(destination.error)
-      continue
-    }
-    const target = destination.value
-    if (!target) continue
-    for (const { source } of sources(candidates, path, warn)) {
-      const result = attempt(() => restore(source, target))
+export function copyCaches(trees: Worktrees, patterns: readonly string[], warn: Warn) {
+  for (const { caches } of sources(trees, patterns, warn)) {
+    let restored = false
+    for (const { path, source, target } of caches) {
+      const result = attempt(() => restore(source, target, warn))
       if (!result.ok) warn(result.error)
       else if (!result.value) warn(`Skipped unsafe or changing cache: ${source}`)
       else {
         console.log(`worktree-cache-copy: ${path} <- ${source}`)
-        break
+        restored = true
       }
     }
+    if (restored) return
   }
 }
