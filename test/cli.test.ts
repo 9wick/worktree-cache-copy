@@ -155,6 +155,74 @@ test('expands config in other worktrees and restores files and package caches fr
   assert.equal(readFileSync(join(other, 'packages/a/other.tsbuildinfo'), 'utf8'), 'other')
 })
 
+test('reads JSONC comments and trailing commas without changing glob strings', t => {
+  const { main, target } = fixture(t)
+  put(join(main, 'packages/ui/cache'), 'value')
+  put(join(target, 'worktree-cache-copy.config.jsonc'), `{
+    // Workspace caches
+    "caches": ["packages/*/cache", /* more later */],
+  }`)
+  run(target)
+  assert.equal(readFileSync(join(target, 'packages/ui/cache'), 'utf8'), 'value')
+})
+
+test('combines imported paths in JavaScript config relative to the worktree root', t => {
+  const { main, target } = fixture(t)
+  put(join(main, 'a/key'), 'a')
+  put(join(main, 'b/key'), 'b')
+  put(join(target, 'package.json'), '{"type":"module"}')
+  put(join(target, 'shared.js'), "export const shared = ['a']")
+  put(join(target, 'worktree-cache-copy.config.js'), `
+    import { shared } from './shared.js'
+    export default { caches: [...shared, 'b'] }
+  `)
+  mkdirSync(join(target, 'nested'))
+  run(join(target, 'nested'))
+  for (const key of ['a', 'b']) assert.equal(readFileSync(join(target, key, 'key'), 'utf8'), key)
+})
+
+for (const [ext, source] of [
+  ['mjs', 'export default { caches: ["cache"] }'],
+  ['cjs', 'module.exports = { caches: ["cache"] }'],
+] as const) {
+  test(`restores caches from .${ext} config`, t => {
+    const { main, target } = fixture(t)
+    put(join(main, 'cache/key'), 'value')
+    put(join(target, `worktree-cache-copy.config.${ext}`), source)
+    run(target)
+    assert.equal(readFileSync(join(target, 'cache/key'), 'utf8'), 'value')
+  })
+}
+
+test('uses the first config and skips JavaScript execution for explicit paths', t => {
+  const { main, target } = fixture(t)
+  put(join(main, 'cache/key'), 'value')
+  put(join(target, 'worktree-cache-copy.config.js'), 'throw new Error("unexpected execution")')
+  run(target, 'missing')
+  put(join(target, 'worktree-cache-copy.config.jsonc'), '{')
+  put(join(target, 'worktree-cache-copy.config.json'), '{"caches":["cache"]}')
+  run(target)
+  assert.equal(readFileSync(join(target, 'cache/key'), 'utf8'), 'value')
+})
+
+for (const [ext, source] of [
+  ['jsonc', '{"caches":["cache"]'],
+  ['js', 'throw new Error("bad config")'],
+  ['mjs', 'export default { caches: ["cache", "../outside"] }'],
+  ['mjs', 'export default { caches: ["cache", , "other"] }'],
+] as const) {
+  test(`rejects invalid .${ext} config before copying: ${source}`, t => {
+    const { main, target } = fixture(t)
+    put(join(main, 'cache/key'), 'value')
+    const name = `worktree-cache-copy.config.${ext}`
+    put(join(target, name), source)
+    const result = spawnSync(process.execPath, [cli], { cwd: target, encoding: 'utf8' })
+    assert.equal(result.status, 2, result.stderr)
+    assert.ok(result.stderr.includes(name))
+    assert.ok(!existsSync(join(target, 'cache')))
+  })
+}
+
 test('rejects malformed config before copying and allows explicit glob overrides', t => {
   const { main, target } = fixture(t)
   put(join(main, 'cache/key'), 'value')
