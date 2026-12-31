@@ -1,23 +1,15 @@
 import {
-  constants, copyFileSync, lstatSync, mkdirSync, mkdtempSync, readdirSync,
+  constants, copyFileSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readdirSync,
   renameSync, rmSync,
 } from 'node:fs'
-import { dirname, isAbsolute, join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 
+import { cachePaths } from './glob.js'
 import { attempt } from './result.js'
 import type { Worktrees } from './worktrees.js'
 
 type Warn = (message: string) => void
-
-export function validPaths(paths: readonly string[]) {
-  return paths.length > 0 && paths.every(path =>
-    !isAbsolute(path) && !path.startsWith('-') &&
-    !path.includes('\\') &&
-    path.split('/').every(part => part && part !== '.' && part !== '..' && part.toLowerCase() !== '.git') &&
-    !paths.some(other => other.startsWith(path + '/'))
-  )
-}
 
 function stat(path: string) {
   return lstatSync(path, { throwIfNoEntry: false, bigint: true })
@@ -26,10 +18,11 @@ function stat(path: string) {
 // An ancestor symlink could redirect a relative cache path outside its worktree.
 function location(root: string, path: string) {
   let current = root
-  for (const part of path.split('/')) {
+  const parts = path.split('/')
+  for (const [index, part] of parts.entries()) {
     current = join(current, part)
     const entry = stat(current)
-    if (entry && !entry.isDirectory()) return
+    if (entry && !entry.isDirectory() && !(index === parts.length - 1 && entry.isFile())) return
   }
   return current
 }
@@ -40,7 +33,7 @@ function sources(candidates: Worktrees['candidates'], path: string, warn: Warn) 
     const candidate = attempt(() => {
       const source = location(directory, path)
       const info = source && stat(source)
-      if (info && readdirSync(source).length > 0) {
+      if (info && (info.isFile() || readdirSync(source).length > 0)) {
         return { source, distance: distance(), modified: Number(info.mtimeMs) }
       }
     })
@@ -80,15 +73,16 @@ function restore(source: string, target: string) {
     const before = snapshot(source, pending)
     if (!before || !isDeepStrictEqual(before, snapshot(source))) return false
     if (stat(target)) return false
-    renameSync(pending, target)
+    if (stat(pending)?.isFile()) linkSync(pending, target)
+    else renameSync(pending, target)
     return true
   } finally {
     rmSync(stage, { recursive: true, force: true })
   }
 }
 
-export function copyCaches({ root, candidates }: Worktrees, paths: readonly string[], warn: Warn) {
-  for (const path of paths) {
+export function copyCaches({ root, candidates }: Worktrees, patterns: readonly string[], warn: Warn) {
+  for (const path of cachePaths(candidates, patterns, warn)) {
     const destination = attempt(() => {
       const target = location(root, path)
       return target && !stat(target) ? target : undefined

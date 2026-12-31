@@ -111,3 +111,56 @@ test('falls back to a complete cache when the nearest one contains a link', t =>
   assert.deepEqual(readdirSync(join(target, 'cache')), ['full'])
   assert.equal(readFileSync(join(target, 'cache/full'), 'utf8'), 'good')
 })
+
+test('expands config in other worktrees and restores files and package caches from a subdirectory', t => {
+  const { main, target, base, add } = fixture(t)
+  const other = join(base, 'other')
+  add(other)
+  const pkg = 'packages/a/node_modules/.vite'
+  put(join(main, pkg, 'deps/key'), 'a')
+  put(join(other, 'packages/b/node_modules/.vite/deps/key'), 'b')
+  put(join(main, 'packages/a/build.tsbuildinfo'), 'original')
+  put(join(main, 'packages/a/other.tsbuildinfo'), 'other')
+  put(join(main, 'packages/group/c/one.tsbuildinfo'), 'nested')
+  put(join(main, 'packages/a/source.ts'), 'skip')
+  put(join(main, 'packages/a/node_modules/lib/skip.tsbuildinfo'), 'skip')
+  put(join(target, 'packages/a/build.tsbuildinfo'), 'local')
+  put(join(target, 'worktree-cache-copy.config.json'), JSON.stringify({
+    caches: ['packages/*/node_modules/.vite', 'packages/**/*.tsbuildinfo', 'missing/*'],
+  }))
+  run(join(target, 'packages/a'))
+  assert.equal(readFileSync(join(target, pkg, 'deps/key'), 'utf8'), 'a')
+  assert.equal(readFileSync(join(target, 'packages/b/node_modules/.vite/deps/key'), 'utf8'), 'b')
+  assert.equal(readFileSync(join(target, 'packages/a/build.tsbuildinfo'), 'utf8'), 'local')
+  assert.equal(readFileSync(join(target, 'packages/a/other.tsbuildinfo'), 'utf8'), 'other')
+  assert.equal(readFileSync(join(target, 'packages/group/c/one.tsbuildinfo'), 'utf8'), 'nested')
+  assert.ok(!existsSync(join(target, 'packages/a/source.ts')))
+  assert.ok(!existsSync(join(target, 'packages/a/node_modules/lib')))
+  put(join(target, 'packages/a/other.tsbuildinfo'), 'edited')
+  assert.equal(readFileSync(join(main, 'packages/a/other.tsbuildinfo'), 'utf8'), 'other')
+})
+
+test('rejects malformed config before copying and allows explicit glob overrides', t => {
+  const { main, target } = fixture(t)
+  put(join(main, 'cache/key'), 'value')
+  const config = join(target, 'worktree-cache-copy.config.json')
+  for (const content of ['{', '{}', '{"caches":[]}', '{"caches":["cache",1]}', '{"caches":["cache","../*"]}']) {
+    put(config, content)
+    const result = spawnSync(process.execPath, [cli], { cwd: target, encoding: 'utf8' })
+    assert.equal(result.status, 2)
+    assert.match(result.stderr, /worktree-cache-copy.config.json/)
+    assert.ok(!existsSync(join(target, 'cache')))
+  }
+  run(target, 'cache/k?y')
+  assert.equal(readFileSync(join(target, 'cache/key'), 'utf8'), 'value')
+})
+
+test('glob expansion skips linked directories and Git metadata', t => {
+  const { main, target, base } = fixture(t)
+  put(join(base, 'outside/cache/key'), 'outside')
+  mkdirSync(join(main, 'packages'))
+  symlinkSync(join(base, 'outside'), join(main, 'packages/link'))
+  put(join(main, 'packages/.git/cache/key'), 'hidden')
+  run(target, 'packages/*/cache', 'packages/.*/cache')
+  assert.ok(!existsSync(join(target, 'packages')))
+})

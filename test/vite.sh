@@ -11,7 +11,8 @@ export TMPDIR="$sandbox/tmp"
 git init -q source
 cd source
 mv ../worktree-cache-copy-*.tgz cli.tgz
-echo '{"name":"fixture","private":true,"packageManager":"pnpm@10.33.0","scripts":{"postinstall":"worktree-cache-copy node_modules/.vite/task-cache node_modules/.vitest-cache"},"devDependencies":{"worktree-cache-copy":"file:cli.tgz","vite-plus":"1.12.0","vitest":"5.0.5"}}' >package.json
+echo '{"name":"fixture","private":true,"packageManager":"pnpm@10.33.0","scripts":{"postinstall":"worktree-cache-copy"},"devDependencies":{"worktree-cache-copy":"file:cli.tgz","vite-plus":"1.12.0","vitest":"5.0.5"}}' >package.json
+echo '{"caches":["node_modules/.vite/task-cache","node_modules/.vitest-cache","packages/*/node_modules/.vite"]}' >worktree-cache-copy.config.json
 cat >pnpm-workspace.yaml <<'YAML'
 packages: ["packages/*"]
 overrides:
@@ -37,6 +38,7 @@ export default {
 JS
 for pkg in a b; do
   mkdir -p "packages/$pkg"
+  echo "{\"name\":\"$pkg\",\"private\":true}" >"packages/$pkg/package.json"
   echo 'export const value = 1' >"packages/$pkg/src.mjs"
   cat >"packages/$pkg/src.test.mjs" <<'JS'
 import { test, expect } from 'vitest'
@@ -50,10 +52,17 @@ git -c user.name=probe -c user.email=probe@example.org commit -qm fixture
 git worktree add --quiet --detach "../linked tree"
 pnpm install --frozen-lockfile
 pnpm exec vp run suite
+for pkg in a b; do
+  mkdir -p "packages/$pkg/node_modules/.vite"
+  echo "$pkg" >"packages/$pkg/node_modules/.vite/marker"
+done
 cd "../linked tree"
 pnpm install --offline --frozen-lockfile
 test -f node_modules/.vite/task-cache/v24/cache.db
 test -f node_modules/.vitest-cache/_metadata.json
+for pkg in a b; do
+  grep -qx "$pkg" "packages/$pkg/node_modules/.vite/marker"
+done
 check_summary() {
   node --input-type=module - "$1" <<'JS'
 import { readFileSync } from 'node:fs'

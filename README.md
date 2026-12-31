@@ -1,6 +1,6 @@
 # worktree-cache-copy
 
-新しい Git worktree に、同じリポジトリの別の worktree からキャッシュをコピーする CLI です。指定したディレクトリごとにコピー元を選びます。コピー後はそれぞれの worktree で独立して更新できます。
+新しい Git worktree に、同じリポジトリの別の worktree からキャッシュをコピーする CLI です。指定したファイルやディレクトリごとにコピー元を選びます。コピー後はそれぞれの worktree で独立して更新できます。
 
 ## インストール
 
@@ -15,43 +15,70 @@ Node.js 22.14 以上と Git が必要です。プロジェクトのルートで�
 
 pnpm ワークスペースのルートに追加する場合は `pnpm add -Dw worktree-cache-copy` を使います。
 
+## コピー対象を設定する
+
+Git リポジトリのルートに `worktree-cache-copy.config.json` を作成します。次の例では、ルートの Vite+ と Vitest のキャッシュに加え、pnpm ワークスペースの各パッケージにある `node_modules/.vite` を復元します。
+
+```json
+{
+  "caches": [
+    "node_modules/.vite/task-cache",
+    "node_modules/.vitest-cache",
+    "packages/*/node_modules/.vite"
+  ]
+}
+```
+
+`caches` にはファイル、ディレクトリ、glob を指定できます。glob はコピー元の worktree で展開するため、新しい worktree にまだ存在しないパスも見つかります。
+
+| パターン | コピー対象 |
+| --- | --- |
+| `packages/*/node_modules/.vite` | `packages/ui`、`packages/api` など、直下の各パッケージの Vite キャッシュ |
+| `packages/**/node_modules/.vite` | `packages/group/ui` など、階層の深いパッケージも含む Vite キャッシュ |
+| `packages/**/*.tsbuildinfo` | `packages` 以下の TypeScript の増分ビルド情報ファイル |
+| `cache/*.json` | `cache` 直下の JSON ファイル |
+
+パスは Git worktree のルートからの相対パスで、区切り文字には `/` を使います。`*` は1階層内、`?` は1文字、`**/` は0階層以上に一致します。`**/` は `node_modules` や隠しディレクトリを探索しないため、必要な場合は上の例のように名前を明記します。ディレクトリ自体を指定すると、その中身をまとめてコピーします。
+
 ## 新しい worktree で自動復元する
 
-ルートの `package.json` に `postinstall` を追加します。コピーしたいディレクトリをスペースで区切って指定します。次は Vite+ と Vitest の例です。
+ルートの `package.json` に次のスクリプトを追加します。
 
 ```json
 {
   "scripts": {
-    "postinstall": "worktree-cache-copy node_modules/.vite/task-cache node_modules/.vitest-cache"
+    "postinstall": "worktree-cache-copy"
   }
 }
 ```
 
-`package.json` とロックファイルをコミットしておくと、新しい worktree で `npm install`、`pnpm install`、`yarn install`、`bun install` のいずれかを実行したときにキャッシュを復元できます。
+設定ファイル、`package.json`、ロックファイルをコミットしておくと、新しい worktree で `npm install`、`pnpm install`、`yarn install`、`bun install` を実行したときにキャッシュを復元できます。
 
 既存の `postinstall` がある場合は、キャッシュを使う処理の前にこのコマンドを追加します。開発依存を省く環境でも `postinstall` が実行される場合は、以下のコマンドを開発用のセットアップ手順に組み込んでください。
 
 ## 手動で復元する
 
-インストール時のスクリプトを無効にしている場合や、必要なときだけコピーしたい場合は、開発依存のインストール後に直接実行できます。
-
-| パッケージマネージャー | Vitest のキャッシュを復元する例 |
+| パッケージマネージャー | 設定ファイルを使って復元 |
 | --- | --- |
-| npm | `npx worktree-cache-copy node_modules/.vitest-cache` |
-| pnpm | `pnpm exec worktree-cache-copy node_modules/.vitest-cache` |
-| Yarn | `yarn run worktree-cache-copy node_modules/.vitest-cache` |
-| Bun | `bunx worktree-cache-copy node_modules/.vitest-cache` |
+| npm | `npx worktree-cache-copy` |
+| pnpm | `pnpm exec worktree-cache-copy` |
+| Yarn | `yarn run worktree-cache-copy` |
+| Bun | `bunx worktree-cache-copy` |
 
-パスは Git worktree のルートを基準に、区切り文字に `/` を使って指定します。絶対パス、`.`、`..`、`.git`、親子関係にあるパスの同時指定は受け付けません。
+引数を渡した場合は、設定ファイルを読み込まず、指定したパスだけを復元します。シェルが現在の worktree で glob を展開しないよう、引用符で囲みます。
+
+```sh
+pnpm exec worktree-cache-copy "packages/*/node_modules/.vite"
+```
 
 ## コピー元の選び方
 
 - コピー先にファイルやディレクトリがあれば、空でもそのパスをスキップします。
-- 各パスについて、空でないディレクトリを持つ他の worktree を探します。片方のキャッシュしかない場合も利用できます。
+- 各パスについて、対象ファイルまたは空でないディレクトリを持つ他の worktree を探します。片方のキャッシュしかない場合も利用できます。
 - `git rev-list --count HEAD...<候補のHEAD>` が小さい順に選び、同じ値なら対象ディレクトリの更新日時が新しい方を優先します。
 - シンボリックリンクや特殊ファイルを含む候補、コピー中に変更を検出した候補は破棄し、次の候補を試します。
 
-復元したパスとコピー元を標準出力に表示します。候補がない場合や Git・コピー処理に失敗した場合も終了コードは `0` です。処理エラーは標準エラーに出力します。引数が不正な場合は `2` で終了します。
+復元したパスとコピー元を標準出力に表示します。候補がない場合や Git・コピー処理に失敗した場合も終了コードは `0` です。処理エラーは標準エラーに出力します。設定ファイルが見つからない場合や、設定・引数が不正な場合は `2` で終了します。
 
 ## 利用上の注意
 

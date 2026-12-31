@@ -1,19 +1,26 @@
 #!/usr/bin/env node
-import { copyCaches, validPaths } from './cache.js'
+import { copyCaches } from './cache.js'
+import { configName, patterns } from './config.js'
 import { attempt } from './result.js'
 import { worktrees } from './worktrees.js'
 
-const paths = [...new Set(process.argv.slice(2))]
-const usage = 'Usage: worktree-cache-copy <relative-directory> [...]'
 const warn = (message: string) => console.error('worktree-cache-copy:', message)
 
-if (paths.length === 1 && (paths[0] === '--help' || paths[0] === '-h')) {
-  console.log(usage)
-} else if (!validPaths(paths)) {
-  warn(usage)
-  process.exitCode = 2
-} else {
-  const result = attempt(worktrees)
-  if (result.ok) copyCaches(result.value, paths, warn)
-  else warn(result.error)
+function main(args: readonly string[]) {
+  if (args.length === 1 && (args[0] === '--help' || args[0] === '-h')) {
+    console.log(`Usage: worktree-cache-copy [<path-or-glob> ...]
+Without arguments, reads "caches" from ${configName} at the Git worktree root.`)
+    return
+  }
+  const trees = attempt(worktrees)
+  if (!trees.ok) return warn(trees.error)
+  const input = patterns(trees.value.root, args)
+  if (!input.ok) {
+    warn(input.error)
+    process.exitCode = 2
+    return
+  }
+  copyCaches(trees.value, input.value, warn)
 }
+
+main(process.argv.slice(2))
