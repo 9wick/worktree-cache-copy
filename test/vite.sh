@@ -5,6 +5,7 @@ mkdir -p .tmp
 sandbox=$(mktemp -d "$PWD/.tmp/cache.XXXXXXXX")
 trap 'rm -rf -- "$sandbox"' EXIT
 npm pack --silent --pack-destination "$sandbox"
+test "$(tar -tzf "$sandbox"/*.tgz | grep "^package/dist/")" = package/dist/cli.mjs
 cd "$sandbox"
 mkdir "$sandbox/tmp"
 export TMPDIR="$sandbox/tmp"

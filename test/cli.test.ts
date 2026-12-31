@@ -8,7 +8,7 @@ import { dirname, join, resolve } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { fileURLToPath } from 'node:url'
 
-const cli = fileURLToPath(new URL('../src/cli.js', import.meta.url))
+const cli = fileURLToPath(new URL('../dist/cli.mjs', import.meta.url))
 
 function fixture(t: TestContext) {
   mkdirSync('.tmp', { recursive: true })
