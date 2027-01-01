@@ -2,14 +2,31 @@ import { execFileSync } from 'node:child_process'
 
 export type Worktrees = {
   root: string
-  candidates: readonly { directory: string; distance: () => number }[]
+  candidates: readonly { directory: string; distance: (modified: number) => number }[]
 }
 
 function git(...args: string[]) {
   return execFileSync('git', args, {
+    maxBuffer: 64 * 1024 * 1024,
     encoding: 'utf8',
     stdio: ['ignore', 'pipe', 'pipe'],
   }).replace(/\n$/, '')
+}
+
+function estimatedCommit(head: string, modified: number) {
+  // Git timestamps have second precision. Merge histories need not be chronological.
+  const after = new Date((Math.floor(modified / 1000) + 1) * 1000).toISOString()
+  const log = git('log', '--since-as-filter=' + after, '--format=%ct %H', head, '--')
+  let earliest = Infinity
+  let commit = head
+  for (const line of log.split('\n')) {
+    const [time, hash] = line.split(' ')
+    if (hash && Number(time) < earliest) {
+      earliest = Number(time)
+      commit = hash
+    }
+  }
+  return commit
 }
 
 export function worktrees(): Worktrees {
@@ -24,10 +41,11 @@ export function worktrees(): Worktrees {
     if (directory === root || !head?.startsWith('HEAD ') ||
         flags.some(flag => flag.startsWith('prunable'))) continue
 
-    const commit = head.slice('HEAD '.length)
+    const hash = head.slice('HEAD '.length)
     candidates.push({
       directory,
-      distance() {
+      distance(modified: number) {
+        const commit = estimatedCommit(hash, modified)
         const cached = distances.get(commit)
         if (cached !== undefined) return cached
         const distance = Number(git('rev-list', '--count', 'HEAD...' + commit))
