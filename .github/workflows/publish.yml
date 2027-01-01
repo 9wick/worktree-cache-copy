@@ -1,0 +1,70 @@
+name: Publish
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    types: [closed]
+    branches: [release]
+
+permissions:
+  contents: write # to tag staging versions and record the release
+  id-token: write # npm trusted publishing
+
+concurrency:
+  group: publish-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: ${{ github.event_name == 'push' || github.event.pull_request.merged == true }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - id: release
+        uses: 9wick/release-flow/resolve@068cdf82d8673008a7eb2e89b72709cfa14a41de # v1
+        with:
+          production-branch: release
+          staging-branch: main
+          staging-prerelease: beta
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ steps.release.outputs.sha }}
+          persist-credentials: false
+
+      - uses: ./.github/actions/test
+
+      - name: Publish tested bundle to npm
+        env:
+          VERSION: ${{ steps.release.outputs.version }}
+          DIST_TAG: ${{ steps.release.outputs.environment == 'prod' && 'latest' || 'beta' }}
+        run: |
+          npm pkg set "version=$VERSION"
+          # prepack would rebuild the bundle after it passed the tests
+          packed=$(npm pack --ignore-scripts --json)
+          package=$(jq -er '.[0].id' <<< "$packed")
+          archive=$(jq -er '.[0].filename' <<< "$packed")
+          integrity=$(jq -er '.[0].integrity' <<< "$packed")
+
+          # A retry may only have the GitHub Release left to create
+          if published=$(npm view "$package" dist.integrity 2>/dev/null); then
+            if [[ "$published" != "$integrity" ]]; then
+              echo "::error::$package already exists with different contents"
+              exit 1
+            fi
+            echo "$package is already published"
+          else
+            npm publish "./$archive" --tag "$DIST_TAG" --provenance
+          fi
+
+      # The tag is the record of what is released, and the next release PR's version builds on it
+      - name: Record the release
+        if: ${{ steps.release.outputs.environment == 'prod' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ steps.release.outputs.tag }}
+          SHA: ${{ steps.release.outputs.sha }}
+          NOTES: ${{ steps.release.outputs.notes }}
+        run: gh release view "$TAG" > /dev/null 2>&1 || gh release create "$TAG" --target "$SHA" --title "$TAG" --notes "$NOTES"
