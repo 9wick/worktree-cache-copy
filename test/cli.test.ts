@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { execFileSync, spawnSync } from 'node:child_process'
 import {
   existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync,
-  symlinkSync, utimesSync, writeFileSync,
+  statSync, symlinkSync, utimesSync, writeFileSync,
 } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { test, type TestContext } from 'node:test'
@@ -19,8 +19,10 @@ function fixture(t: TestContext) {
   const git = (...args: string[]) => execFileSync('git', ['-C', main, ...args])
   mkdirSync(main)
   git('init', '-q')
-  const commit = () => git('-c', 'user.name=test', '-c', 'user.email=test@example.org',
-    'commit', '--allow-empty', '-qm', 'fixture')
+  const commit = (time = 1600000000) => execFileSync('git', [
+    '-C', main, '-c', 'user.name=test', '-c', 'user.email=test@example.org',
+    'commit', '--allow-empty', '-qm', 'fixture',
+  ], { env: { ...process.env, GIT_COMMITTER_DATE: `@${time} +0000` } })
   const add = (path: string) => git('worktree', 'add', '-qd', path)
   commit()
   add(target)
@@ -70,15 +72,49 @@ test('does not switch worktrees after restoring a cache even if another cache is
   assert.ok(!existsSync(join(target, 'tasks')))
 })
 
-test('breaks equal distance ties by directory modification time', t => {
-  const { main, base, target, add } = fixture(t)
-  const recent = join(base, 'recent')
-  add(recent)
-  put(join(main, 'cache/key'), 'old')
-  put(join(recent, 'cache/key'), 'new')
-  utimesSync(join(main, 'cache'), 1, 1)
+test('ranks by the first commit after a nested cache update even after a fast-forward', t => {
+  const { main, base, target, add, commit } = fixture(t)
+  const other = join(base, 'other')
+  commit(1600000100)
+  commit(1600000200)
+  add(other)
+  commit(1600000300)
+  const head = execFileSync('git', ['-C', main, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim()
+  execFileSync('git', ['-C', target, 'merge', '--ff-only', head])
+  put(join(main, 'cache/key'), 'stale')
+  utimesSync(join(main, 'cache/key'), 1, 1600000050)
+  utimesSync(join(main, 'cache'), 1, 1600000050)
+  put(join(other, 'cache/key'), 'recent')
+  utimesSync(join(other, 'cache'), 1, 1)
+  utimesSync(join(other, 'cache/key'), 1, 1600000150)
   run(target, 'cache')
-  assert.equal(readFileSync(join(target, 'cache/key'), 'utf8'), 'new')
+  assert.equal(readFileSync(join(target, 'cache/key'), 'utf8'), 'recent')
+})
+
+test('uses the next commit even when another cache has a later timestamp', t => {
+  const { main, base, target, add, commit } = fixture(t)
+  const newer = join(base, 'newer')
+  commit(1600000100)
+  add(newer)
+  commit(1600000200)
+  put(join(main, 'key'), 'before initial commit')
+  utimesSync(join(main, 'key'), 1, 1599999999)
+  put(join(newer, 'key'), 'after second commit')
+  run(target, 'key')
+  assert.equal(readFileSync(join(target, 'key'), 'utf8'), 'before initial commit')
+})
+
+test('preserves file and directory modification times across repeated restores', t => {
+  const { main, base, target, add } = fixture(t)
+  const next = join(base, 'next')
+  add(next)
+  put(join(main, 'cache/sub/key'), 'value')
+  const paths = ['cache', 'cache/sub', 'cache/sub/key']
+  paths.forEach((path, i) => utimesSync(join(main, path), 1, 100 + i))
+  run(target, 'cache')
+  rmSync(join(main, 'cache'), { recursive: true })
+  run(next, 'cache')
+  assert.deepEqual(paths.map(path => statSync(join(next, path)).mtimeMs), [100000, 101000, 102000])
 })
 
 test('skips symlinks, partial copies, empty sources and existing destinations', t => {
